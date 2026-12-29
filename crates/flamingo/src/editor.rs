@@ -1,5 +1,5 @@
 use crate::group;
-use crate::params::PinkParams;
+use crate::params::{LearnPass, PinkParams};
 use crate::worker::{Shared, State};
 use nih_plug::prelude::*;
 use nih_plug_egui::egui::{self, Color32, RichText};
@@ -19,20 +19,28 @@ pub fn create(params: Arc<PinkParams>, shared: Arc<Shared>) -> Option<Box<dyn Ed
             let learned = params.learned_db.load(Ordering::Relaxed);
             let limit = params.limit_hz.load(Ordering::Relaxed);
             let own_learn = params.learn.value();
-            let learning = group::is_learning(&params);
-            let group_on = group::group_learning();
-            let (n_inst, n_joined) = group::member_counts();
+            let learning = status.state == State::Learning;
+            let (group_pass, group_gen) = group::state();
+            let planned = group::planned_passes();
+            let auto_info = shared.auto_info.lock().map(|s| s.clone()).unwrap_or_default();
 
             egui::CentralPanel::default().show(ctx, |ui| {
                 ui.heading("Flamingo");
                 let state_text = match status.state {
                     State::Starting => "calibrating…".to_string(),
                     State::Idle => "not learned yet: press Learn and play the song".to_string(),
-                    State::Learning => format!(
-                        "learning{}… {:.0} s recorded",
-                        if own_learn { "" } else { " (Learn all)" },
-                        status.seconds
-                    ),
+                    State::Learning => {
+                        let what = if status.session_label.is_empty() {
+                            String::new()
+                        } else {
+                            format!(" ({})", status.session_label)
+                        };
+                        if shared.playing.load(Ordering::Relaxed) {
+                            format!("learning{what}… {:.0} s recorded", status.seconds)
+                        } else {
+                            format!("learning{what}: press play ({:.0} s so far)", status.seconds)
+                        }
+                    }
                     State::Learned => "learned".to_string(),
                     State::Silent => "nothing above the gate (-60 dBFS) was recorded".to_string(),
                 };
@@ -78,22 +86,36 @@ pub fn create(params: Arc<PinkParams>, shared: Arc<Shared>) -> Option<Box<dyn Ed
                     ui.label("this track");
                 });
 
-                // Every instance in the session that joined.
+                // Learn all: every instance in the session, in passes.
                 ui.horizontal(|ui| {
-                    let (txt, col) = if group_on { ("■ Stop all", red) } else { ("● Learn all", green) };
-                    if ui.add(egui::Button::new(RichText::new(txt).color(Color32::WHITE)).fill(col)).clicked() {
-                        group::set_group_learning(!group_on);
+                    if group_pass == 0 {
+                        if ui.add(egui::Button::new(RichText::new("● Learn all").color(Color32::WHITE)).fill(green)).clicked() {
+                            group::start();
+                        }
+                        if ui.button("Reset all").clicked() {
+                            group::reset_all();
+                        }
+                    } else {
+                        let more = if planned > group_pass { format!(" of {planned}") } else { String::new() };
+                        ui.label(RichText::new(format!("Learn all: pass {group_pass}{more}")).strong());
+                        if ui.button("Finish pass").clicked() {
+                            group::finish_pass(group_gen);
+                        }
+                        if ui.button("Cancel").clicked() {
+                            group::cancel();
+                        }
                     }
-                    if ui.button("Reset all").clicked() {
-                        group::reset_all();
-                    }
-                    ui.label(format!("{n_joined} of {n_inst} instances"));
                 });
-                let mut join = params.join_group.value();
-                if ui.checkbox(&mut join, "This track follows Learn all / Reset all").changed() {
-                    setter.begin_set_parameter(&params.join_group);
-                    setter.set_parameter(&params.join_group, join);
-                    setter.end_set_parameter(&params.join_group);
+                let msg = group::message();
+                if !msg.is_empty() {
+                    ui.small(msg);
+                }
+                ui.horizontal(|ui| {
+                    ui.label("Learn all pass");
+                    enum_combo(ui, "pass", &params.learn_pass, setter);
+                });
+                if params.learn_pass.value() == LearnPass::Auto && !auto_info.is_empty() {
+                    ui.small(format!("Auto: {auto_info}"));
                 }
                 ui.separator();
 

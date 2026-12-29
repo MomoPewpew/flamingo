@@ -58,6 +58,25 @@ impl BandSum {
     }
 }
 
+#[derive(Enum, Debug, PartialEq, Eq, Clone, Copy)]
+pub enum LearnPass {
+    #[id = "auto"]
+    #[name = "Auto (detect buses)"]
+    Auto,
+    #[id = "off"]
+    #[name = "Off (not in Learn all)"]
+    Off,
+    #[id = "p1"]
+    #[name = "Pass 1 (track)"]
+    P1,
+    #[id = "p2"]
+    #[name = "Pass 2 (bus)"]
+    P2,
+    #[id = "p3"]
+    #[name = "Pass 3 (bus of buses)"]
+    P3,
+}
+
 #[derive(Params)]
 pub struct PinkParams {
     #[persist = "editor-state"]
@@ -74,10 +93,10 @@ pub struct PinkParams {
     #[id = "learn"]
     pub learn: BoolParam,
 
-    /// Follow the session-wide "Learn all" / "Reset all" (turn off for e.g. a bus that
-    /// shouldn't learn in the same pass as its tracks).
-    #[id = "group"]
-    pub join_group: BoolParam,
+    /// Which Learn all pass this instance learns in. Auto: pass 1, unless bus detection at
+    /// the end of pass 1 finds that this instance's input is a mix of other instances.
+    #[id = "pass"]
+    pub learn_pass: EnumParam<LearnPass>,
 
     #[id = "makeup"]
     pub makeup: FloatParam,
@@ -101,12 +120,12 @@ pub struct PinkParams {
 impl Default for PinkParams {
     fn default() -> Self {
         Self {
-            editor_state: EguiState::from_size(400, 470),
+            editor_state: EguiState::from_size(430, 520),
             learned_db: Arc::new(AtomicF32::new(0.0)),
             limit_hz: Arc::new(AtomicF32::new(0.0)),
 
             learn: BoolParam::new("Learn", false),
-            join_group: BoolParam::new("Join Learn all", true),
+            learn_pass: EnumParam::new("Learn all pass", LearnPass::Auto),
             makeup: FloatParam::new("Makeup", 0.0, FloatRange::Linear { min: -24.0, max: 24.0 })
                 .with_smoother(SmoothingStyle::Linear(50.0))
                 .with_step_size(0.1)

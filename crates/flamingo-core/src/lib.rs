@@ -8,6 +8,7 @@
 //! Because the raw frames are kept, changing the config later only needs another `learn`.
 
 pub mod analysis;
+pub mod detect;
 pub mod leveller;
 pub mod noise;
 pub mod stats;

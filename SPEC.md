@@ -207,8 +207,14 @@ is "just audible".
    band sum. No IPC. Built and passing clap-validator; awaiting a test in Ardour.
    Still to do: tilt-from-reference file picker.
    Early piece of milestone 3 done: **Learn all / Reset all** across instances (in-process
-   backend in `group.rs`; an instance learns while its own Learn is on OR it follows the
-   group and group learn is on; instances never write each other's host parameters).
+   backend in `group.rs`), now in **passes** with transport-following (record only while
+   playing; stopping playback ends a pass) and **automatic bus detection** at the end of
+   pass 1 (`flamingo-core/src/detect.rs`): non-negative least-squares fit of each instance's
+   input band envelope (0.25 s blocks, keyed by transport position) against the others'
+   outputs. Bus if R² ≥ 0.8 with ≥ 2 sources; pass = 1 + deepest nested bus (leaf-set
+   subset rule). On Woodlands stems with synthetic buses: buses fit 0.97–0.99, tracks
+   ≤ 0.14; robust to ±512-sample misalignment (0.83+ even at 4096). Runs in ~0.3 s for 24
+   instances.
 3. **Session + hub:** shared memory, parent dropdown, hub panel.
 4. **Polish:** ratchet mode, noise check, ERB/masking option, routing auto-detect,
    bottom-up "Learn all".

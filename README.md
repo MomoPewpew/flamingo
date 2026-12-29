@@ -61,17 +61,31 @@ the last insert on a track (before the fader).
    recording instantly. After reopening a project the learned gain is restored, but the
    recording isn't kept, so re-learn to apply new analysis settings.
 
-### Learn all
+### Learn all (passes and automatic bus detection)
 
-**Learn all** in any instance puts every instance in the session into learn mode, so one
-playback pass learns every track. **Stop all** computes them all. **Reset all** clears them.
-Untick *"This track follows Learn all / Reset all"* to leave an instance out (e.g. a bus that
-shouldn't learn in the same pass as its tracks). Each track's own Learn button keeps working
-independently.
+**Learn all** in any instance learns every instance in the session, in passes:
 
-Limits of this first version: it works when all instances run in one process (Ardour,
-Reaper) and are the same format. CLAP and VST3 instances don't see each other, so use one
-format throughout a session. Shared memory (milestone 3) lifts both limits.
+1. Press **Learn all**, then play the song. Recording only happens while the transport plays.
+2. **Stop playback.** The pass ends: its instances apply their gains, and the next pass is armed.
+3. If the message says so, play the song again for the next pass (buses), and stop again.
+
+Each instance's **Learn all pass** setting decides when it learns:
+
+| Setting | Meaning |
+|---|---|
+| **Auto** (default) | Records in pass 1. At the end of pass 1, Flamingo checks whose input is a mix of other Flamingo instances' outputs. Those are **buses**: they discard pass 1 and learn in pass 2 (or 3 for a bus that feeds from other buses), on their sources' new gains. The detected result is shown under the setting. |
+| Pass 1 / 2 / 3 | Fixed pass, no detection. |
+| Off | Not part of Learn all / Reset all. |
+
+**Finish pass** ends a pass without stopping playback. **Cancel** discards the running pass.
+Each track's own Learn button still works independently, also only while playing.
+
+Bus detection needs Flamingo on the tracks feeding the bus. Sources without Flamingo make
+the bus's input harder to explain; if too much is unexplained, it's treated as a track. Set
+such a bus to **Pass 2** by hand.
+
+Limits of this first version: all instances must run in one process (Ardour, Reaper) and be
+the same format. Shared memory (milestone 3) lifts both limits.
 
 ## Tests
 

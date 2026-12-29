@@ -1,8 +1,9 @@
-//! Flamingo plugin (milestone 2: a single node, no hub yet). See SPEC.md.
+//! Flamingo plugin. See SPEC.md.
 //!
 //! Signal flow: in ──► [analysis tap] ──► × (learned + role) ──► × makeup ──► out
-//! The tap only runs while Learn is on, and only copies samples into a ring buffer; the
-//! analysis itself runs on a background thread (worker.rs).
+//! The tap only runs while this instance is learning *and* the transport plays, and only
+//! copies samples into a ring buffer (plus transport-position markers for bus detection);
+//! the analysis itself runs on a background thread (worker.rs). Learn all: group.rs.
 
 use nih_plug::prelude::*;
 use std::sync::atomic::Ordering;
@@ -14,18 +15,29 @@ mod params;
 mod worker;
 
 use params::PinkParams;
-use worker::{Shared, Worker};
+use group::Member;
+use worker::{Segment, Shared, Worker};
 
 /// Ring buffer length: seconds of audio the worker may fall behind before samples are dropped.
 const RING_SECONDS: f32 = 2.0;
+/// Capacity of the segment-marker ring (one marker per playback start / jump).
+const SEGMENT_RING: usize = 1024;
 /// Ramp time for learned-gain and role changes.
 const GAIN_RAMP_MS: f32 = 50.0;
 
 pub struct PinkMix {
     params: Arc<PinkParams>,
     shared: Arc<Shared>,
+    /// Keeps this instance registered in the Learn all group.
+    _member: Arc<Member>,
     producer: Option<rtrb::Producer<f32>>,
+    segments: Option<rtrb::Producer<Segment>>,
     worker: Option<Worker>,
+    /// Frames pushed to the ring so far (matches the worker's count).
+    frames_pushed: u64,
+    /// Transport position expected at the next block if recording continues (None: a new
+    /// segment marker is needed).
+    next_pos: Option<Option<i64>>,
     channels: usize,
     sample_rate: f32,
     /// Smooths learned gain + role offset (dB).
@@ -36,12 +48,18 @@ pub struct PinkMix {
 impl Default for PinkMix {
     fn default() -> Self {
         let params = Arc::new(PinkParams::default());
-        group::register(&params);
+        let shared = Arc::new(Shared::default());
+        let member = Arc::new(Member { params: params.clone(), shared: shared.clone() });
+        group::register(&member);
         Self {
             params,
-            shared: Arc::new(Shared::default()),
+            shared,
+            _member: member,
             producer: None,
+            segments: None,
             worker: None,
+            frames_pushed: 0,
+            next_pos: None,
             channels: 2,
             sample_rate: 48000.0,
             static_gain: Smoother::new(SmoothingStyle::Linear(GAIN_RAMP_MS)),
@@ -96,11 +114,16 @@ impl Plugin for PinkMix {
         self.worker = None;
         let cap = (RING_SECONDS * self.sample_rate) as usize * self.channels;
         let (producer, consumer) = rtrb::RingBuffer::new(cap);
+        let (seg_producer, seg_consumer) = rtrb::RingBuffer::new(SEGMENT_RING);
         self.producer = Some(producer);
+        self.segments = Some(seg_producer);
+        self.frames_pushed = 0;
+        self.next_pos = None;
         self.worker = Some(Worker::spawn(
             self.sample_rate,
             self.channels,
             consumer,
+            seg_consumer,
             self.params.clone(),
             self.shared.clone(),
         ));
@@ -112,7 +135,7 @@ impl Plugin for PinkMix {
         &mut self,
         buffer: &mut Buffer,
         _aux: &mut AuxiliaryBuffers,
-        _context: &mut impl ProcessContext<Self>,
+        context: &mut impl ProcessContext<Self>,
     ) -> ProcessStatus {
         let target = self.params.learned_db.load(Ordering::Relaxed) + self.params.role.value().offset_db();
         if self.static_target.is_nan() {
@@ -123,20 +146,41 @@ impl Plugin for PinkMix {
             self.static_target = target;
         }
 
-        let learning = group::is_learning(&self.params);
-        let bypass = self.params.bypass.value();
-        let nch = self.channels;
+        let transport = context.transport();
+        let playing = transport.playing;
+        let pos = transport.pos_samples();
+        self.shared.playing.store(playing, Ordering::Relaxed);
 
+        // Record only while learning (own Learn or a Learn all pass) and the transport plays.
+        let learning = self.params.learn.value() || group::session(&self.params, &self.shared).is_some();
+        let nch = self.channels;
+        let n = buffer.samples();
+        let mut record = false;
+        if learning && playing {
+            if let (Some(p), Some(seg)) = (self.producer.as_mut(), self.segments.as_mut()) {
+                // Whole blocks only, so the frame count stays in step with the worker.
+                if p.slots() >= n * nch && seg.slots() >= 1 {
+                    if self.next_pos != Some(pos) {
+                        let _ = seg.push((self.frames_pushed, pos.unwrap_or(-1)));
+                    }
+                    record = true;
+                    self.frames_pushed += n as u64;
+                    self.next_pos = Some(pos.map(|p| p + n as i64));
+                } else {
+                    self.shared.overflow.store(true, Ordering::Relaxed);
+                    self.next_pos = None;
+                }
+            }
+        } else {
+            self.next_pos = None;
+        }
+
+        let bypass = self.params.bypass.value();
         for mut frame in buffer.iter_samples() {
-            if learning {
+            if record {
                 if let Some(p) = self.producer.as_mut() {
-                    // Push whole frames only, so channels never get out of step.
-                    if p.slots() >= nch {
-                        for s in frame.iter_mut() {
-                            let _ = p.push(*s);
-                        }
-                    } else {
-                        self.shared.overflow.store(true, Ordering::Relaxed);
+                    for s in frame.iter_mut() {
+                        let _ = p.push(*s);
                     }
                 }
             }
