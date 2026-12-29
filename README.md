@@ -16,7 +16,32 @@ percentile, band sum). The hub and communication between instances come next.
 | `prototype/` | Python reference implementation and experiments ([README](prototype/README.md)) |
 | `tools/compare_with_prototype.py` | Checks that Rust and Python learn the same gains |
 
-## Build & install (Linux)
+## Install a prebuilt release (Linux x86_64)
+
+Download `Flamingo-<version>-linux-x86_64.tar.gz` from
+[Releases](https://github.com/MomoPewpew/flamingo/releases) and unpack the bundles into
+your plugin folders:
+
+```bash
+tar xzf Flamingo-*-linux-x86_64.tar.gz
+cp -r Flamingo.clap ~/.clap/
+cp -r Flamingo.vst3 ~/.vst3/
+```
+
+The prebuilt binaries are built on Ubuntu 24.04 and need glibc 2.39 or newer. On older
+distributions, build from source.
+
+## Build from source (Linux)
+
+You need a Rust toolchain ([rustup](https://rustup.rs)) and the X11/XCB/OpenGL development
+packages used by the plugin GUI. On Debian/Ubuntu, roughly:
+
+```bash
+sudo apt install build-essential pkg-config libx11-dev libx11-xcb-dev libxcb1-dev \
+    libxcb-icccm4-dev libxcb-dri2-0-dev libxcursor-dev libgl-dev
+```
+
+Then:
 
 ```bash
 cargo xtask bundle flamingo --release

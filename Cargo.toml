@@ -6,7 +6,7 @@ members = ["crates/flamingo-core", "crates/flamingo", "xtask"]
 version = "0.1.0"
 edition = "2021"
 license = "GPL-3.0-or-later"
-repository = ""
+repository = "https://github.com/MomoPewpew/flamingo"
 
 [workspace.dependencies]
 # Pinned to the revision already in the local Cargo cache.

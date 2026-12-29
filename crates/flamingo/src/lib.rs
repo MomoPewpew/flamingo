@@ -53,7 +53,7 @@ impl Default for PinkMix {
 impl Plugin for PinkMix {
     const NAME: &'static str = "Flamingo";
     const VENDOR: &'static str = "Flamingo";
-    const URL: &'static str = "";
+    const URL: &'static str = "https://github.com/MomoPewpew/flamingo";
     const EMAIL: &'static str = "";
     const VERSION: &'static str = env!("CARGO_PKG_VERSION");
 
@@ -156,8 +156,8 @@ impl ClapPlugin for PinkMix {
     const CLAP_ID: &'static str = "io.github.flamingo-leveller.flamingo";
     const CLAP_DESCRIPTION: Option<&'static str> =
         Some("Learns a gain that sets a source just at the edge of a pink-noise reference");
-    const CLAP_MANUAL_URL: Option<&'static str> = None;
-    const CLAP_SUPPORT_URL: Option<&'static str> = None;
+    const CLAP_MANUAL_URL: Option<&'static str> = Some(Self::URL);
+    const CLAP_SUPPORT_URL: Option<&'static str> = Some("https://github.com/MomoPewpew/flamingo/issues");
     const CLAP_FEATURES: &'static [ClapFeature] =
         &[ClapFeature::AudioEffect, ClapFeature::Stereo, ClapFeature::Mono, ClapFeature::Utility];
 }
