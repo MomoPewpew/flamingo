@@ -6,3 +6,4 @@ __pycache__/
 /ab_*/
 /pinkmix_out/
 musdb_eval.csv
+tools/ardour/woodlands_tracks.lua

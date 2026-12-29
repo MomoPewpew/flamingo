@@ -3,7 +3,7 @@ use crate::params::PinkParams;
 use crate::worker::{Shared, State};
 use nih_plug::prelude::*;
 use nih_plug_egui::egui::{self, Color32, RichText};
-use nih_plug_egui::{create_egui_editor, widgets};
+use nih_plug_egui::create_egui_editor;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
@@ -99,19 +99,19 @@ pub fn create(params: Arc<PinkParams>, shared: Arc<Shared>) -> Option<Box<dyn Ed
 
                 egui::Grid::new("controls").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
                     ui.label("Makeup");
-                    ui.add(widgets::ParamSlider::for_param(&params.makeup, setter));
+                    float_slider(ui, &params.makeup, setter, -24.0..=24.0, 0.1, " dB");
                     ui.end_row();
                     ui.label("Role");
-                    ui.add(widgets::ParamSlider::for_param(&params.role, setter));
+                    enum_combo(ui, "role", &params.role, setter);
                     ui.end_row();
                     ui.label("Tilt");
-                    ui.add(widgets::ParamSlider::for_param(&params.tilt, setter));
+                    float_slider(ui, &params.tilt, setter, -9.0..=3.0, 0.1, " dB/oct");
                     ui.end_row();
                     ui.label("Percentile");
-                    ui.add(widgets::ParamSlider::for_param(&params.percentile, setter));
+                    float_slider(ui, &params.percentile, setter, 80.0..=100.0, 0.5, " %");
                     ui.end_row();
                     ui.label("Band sum");
-                    ui.add(widgets::ParamSlider::for_param(&params.band_sum, setter));
+                    enum_combo(ui, "bandsum", &params.band_sum, setter);
                     ui.end_row();
                 });
                 ui.separator();
@@ -129,6 +129,66 @@ pub fn create(params: Arc<PinkParams>, shared: Arc<Shared>) -> Option<Box<dyn Ed
             });
         },
     )
+}
+
+/// Slider with an editable number box. Unlike nih_plug_egui's ParamSlider, a typed value is
+/// applied on Enter *and* when the box loses focus (some hosts keep Enter for themselves).
+/// Right-click resets to the default.
+fn float_slider(
+    ui: &mut egui::Ui,
+    param: &FloatParam,
+    setter: &ParamSetter,
+    range: std::ops::RangeInclusive<f32>,
+    step: f64,
+    suffix: &str,
+) {
+    let mut v = param.value();
+    let resp = ui.add(
+        egui::Slider::new(&mut v, range)
+            .step_by(step)
+            .fixed_decimals(1)
+            .suffix(suffix)
+            .clamping(egui::SliderClamping::Always),
+    );
+    if resp.drag_started() {
+        setter.begin_set_parameter(param);
+    }
+    if resp.changed() {
+        if resp.dragged() {
+            setter.set_parameter(param, v);
+        } else {
+            // Typed value, click or arrow keys: one complete gesture.
+            setter.begin_set_parameter(param);
+            setter.set_parameter(param, v);
+            setter.end_set_parameter(param);
+        }
+    }
+    if resp.drag_stopped() {
+        setter.end_set_parameter(param);
+    }
+    if resp.secondary_clicked() {
+        setter.begin_set_parameter(param);
+        setter.set_parameter(param, param.default_plain_value());
+        setter.end_set_parameter(param);
+    }
+}
+
+/// Dropdown for an enum parameter (the generic slider only accepts exact typed names).
+fn enum_combo<T: Enum + PartialEq + 'static>(ui: &mut egui::Ui, id: &str, param: &EnumParam<T>, setter: &ParamSetter) {
+    let names = T::variants();
+    let current = param.value().to_index();
+    egui::ComboBox::from_id_salt(id)
+        .selected_text(names[current])
+        .width(170.0)
+        .show_ui(ui, |ui| {
+            for (i, name) in names.iter().enumerate() {
+                if ui.selectable_label(i == current, *name).clicked() && i != current {
+                    setter.begin_set_parameter(param);
+                    setter.set_parameter(param, T::from_index(i));
+                    setter.end_set_parameter(param);
+                }
+            }
+        });
 }
 
 fn fmt_hz(hz: f32) -> String {
