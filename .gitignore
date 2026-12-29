@@ -1,0 +1,8 @@
+/target
+/.venv
+__pycache__/
+# prototype outputs
+/out*/
+/ab_*/
+/pinkmix_out/
+musdb_eval.csv

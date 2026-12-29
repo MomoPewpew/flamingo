@@ -1,0 +1,12 @@
+[package]
+name = "flamingo-core"
+description = "Analysis core of Flamingo: pink-noise referenced auto-levelling"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+realfft = "3"
+
+[dev-dependencies]
+hound = "3"

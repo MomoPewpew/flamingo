@@ -1,0 +1,16 @@
+[package]
+name = "flamingo"
+description = "Flamingo: learns a gain that sets a source just at the edge of a pink-noise reference"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+flamingo-core = { path = "../flamingo-core" }
+nih_plug.workspace = true
+nih_plug_egui.workspace = true
+atomic_float = "0.1"
+rtrb = "0.3"
