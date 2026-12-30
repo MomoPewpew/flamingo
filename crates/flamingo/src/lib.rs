@@ -152,7 +152,7 @@ impl Plugin for PinkMix {
         self.shared.playing.store(playing, Ordering::Relaxed);
 
         // Record only while learning (own Learn or a Learn all pass) and the transport plays.
-        let learning = self.params.learn.value() || group::session(&self.params, &self.shared).is_some();
+        let learning = self.params.learn.value() || group::session(&self.params).is_some();
         let nch = self.channels;
         let n = buffer.samples();
         let mut record = false;

@@ -1,8 +1,8 @@
 use crate::group;
-use crate::params::{LearnPass, PinkParams};
+use crate::params::{PinkParams, AUTO_PASS, MAX_PASS, OFF_PASS};
 use crate::worker::{Shared, State};
 use nih_plug::prelude::*;
-use nih_plug_egui::egui::{self, Color32, RichText};
+use nih_plug_egui::egui::{self, Color32, RichText, Stroke};
 use nih_plug_egui::create_egui_editor;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
@@ -12,7 +12,7 @@ pub fn create(params: Arc<PinkParams>, shared: Arc<Shared>) -> Option<Box<dyn Ed
     create_egui_editor(
         params.editor_state.clone(),
         (),
-        |_, _| {},
+        |ctx, _| apply_theme(ctx),
         move |ctx, setter, _| {
             ctx.request_repaint_after(Duration::from_millis(100));
             let status = shared.status.lock().map(|s| s.clone()).unwrap_or_default();
@@ -25,7 +25,7 @@ pub fn create(params: Arc<PinkParams>, shared: Arc<Shared>) -> Option<Box<dyn Ed
             let auto_info = shared.auto_info.lock().map(|s| s.clone()).unwrap_or_default();
 
             egui::CentralPanel::default().show(ctx, |ui| {
-                ui.heading("Flamingo");
+                ui.heading(RichText::new("Flamingo").color(PINK).strong());
                 let state_text = match status.state {
                     State::Starting => "calibrating…".to_string(),
                     State::Idle => "not learned yet: press Learn and play the song".to_string(),
@@ -63,8 +63,8 @@ pub fn create(params: Arc<PinkParams>, shared: Arc<Shared>) -> Option<Box<dyn Ed
                     ui.label(format!("limited by {} Hz{by}", fmt_hz(limit)));
                 }
 
-                let red = Color32::from_rgb(200, 60, 60);
-                let green = Color32::from_rgb(70, 140, 90);
+                let red = STOP_RED;
+                let green = PINK_DEEP;
                 let set_learn = |on: bool| {
                     setter.begin_set_parameter(&params.learn);
                     setter.set_parameter(&params.learn, on);
@@ -112,11 +112,19 @@ pub fn create(params: Arc<PinkParams>, shared: Arc<Shared>) -> Option<Box<dyn Ed
                 }
                 ui.horizontal(|ui| {
                     ui.label("Learn all pass");
-                    enum_combo(ui, "pass", &params.learn_pass, setter);
+                    if pass_combo(ui, &params) {
+                        if let Ok(mut s) = shared.auto_info.lock() {
+                            s.clear();
+                        }
+                    }
                 });
-                if params.learn_pass.value() == LearnPass::Auto && !auto_info.is_empty() {
-                    ui.small(format!("Auto: {auto_info}"));
+                if !auto_info.is_empty() {
+                    ui.small(auto_info);
                 }
+                ui.small(
+                    "Lower passes learn first. Give a bus a higher pass than everything that feeds it, \
+                     e.g. 1 tracks, 2 groups, 3 sections, 4 master.",
+                );
                 ui.separator();
 
                 egui::Grid::new("controls").num_columns(2).spacing([12.0, 8.0]).show(ui, |ui| {
@@ -151,6 +159,76 @@ pub fn create(params: Arc<PinkParams>, shared: Arc<Shared>) -> Option<Box<dyn Ed
             });
         },
     )
+}
+
+/// Learn all pass dropdown (a persisted field, not a host parameter). Returns true if the
+/// user changed it.
+fn pass_combo(ui: &mut egui::Ui, params: &PinkParams) -> bool {
+    let name = |v: u8| match v {
+        OFF_PASS => "Off (not in Learn all)".to_string(),
+        AUTO_PASS => "Auto (detect once)".to_string(),
+        p => format!("Pass {p}"),
+    };
+    let current = params.pass_setting();
+    let mut changed = false;
+    egui::ComboBox::from_id_salt("pass")
+        .selected_text(name(current))
+        .width(170.0)
+        .show_ui(ui, |ui| {
+            for v in (1..=MAX_PASS).chain([AUTO_PASS, OFF_PASS]) {
+                if ui.selectable_label(v == current, name(v)).clicked() && v != current {
+                    params.set_pass_setting(v);
+                    changed = true;
+                }
+            }
+        })
+        .response
+        .on_hover_text(
+            "Learn all plays the song once per pass. Instances in pass 1 learn first; each next \
+             pass starts when the previous one is done, so a bus hears its sources at their new \
+             gains. Empty passes are skipped. Auto records in pass 1, detects whether this is a \
+             bus, and then sets the pass number for you.",
+        );
+    changed
+}
+
+const PINK: Color32 = Color32::from_rgb(0xF7, 0x8F, 0xB3);
+const PINK_DEEP: Color32 = Color32::from_rgb(0xD9, 0x4F, 0x8A);
+const STOP_RED: Color32 = Color32::from_rgb(0xB8, 0x32, 0x4B);
+
+/// Dark plum background with flamingo-pink accents.
+fn apply_theme(ctx: &egui::Context) {
+    let mut v = egui::Visuals::dark();
+    let bg = Color32::from_rgb(0x2B, 0x1D, 0x26);
+    let text = Color32::from_rgb(0xF6, 0xE4, 0xEC);
+    v.panel_fill = bg;
+    v.window_fill = Color32::from_rgb(0x33, 0x23, 0x2E);
+    v.extreme_bg_color = Color32::from_rgb(0x1E, 0x14, 0x1B);
+    v.faint_bg_color = Color32::from_rgb(0x35, 0x25, 0x30);
+    v.hyperlink_color = PINK;
+    v.selection.bg_fill = PINK_DEEP;
+    v.selection.stroke = Stroke::new(1.0, text);
+    v.slider_trailing_fill = true;
+
+    let w = &mut v.widgets;
+    w.noninteractive.bg_fill = bg;
+    w.noninteractive.bg_stroke = Stroke::new(1.0, Color32::from_rgb(0x5A, 0x3A, 0x4C));
+    w.noninteractive.fg_stroke = Stroke::new(1.0, text);
+    w.inactive.bg_fill = Color32::from_rgb(0x4A, 0x30, 0x40);
+    w.inactive.weak_bg_fill = Color32::from_rgb(0x4A, 0x30, 0x40);
+    w.inactive.fg_stroke = Stroke::new(1.0, text);
+    w.hovered.bg_fill = Color32::from_rgb(0x7A, 0x3F, 0x62);
+    w.hovered.weak_bg_fill = Color32::from_rgb(0x7A, 0x3F, 0x62);
+    w.hovered.bg_stroke = Stroke::new(1.0, PINK);
+    w.hovered.fg_stroke = Stroke::new(1.5, Color32::WHITE);
+    w.active.bg_fill = PINK_DEEP;
+    w.active.weak_bg_fill = PINK_DEEP;
+    w.active.bg_stroke = Stroke::new(1.0, PINK);
+    w.active.fg_stroke = Stroke::new(2.0, Color32::WHITE);
+    w.open.bg_fill = Color32::from_rgb(0x5C, 0x36, 0x4C);
+    w.open.weak_bg_fill = Color32::from_rgb(0x5C, 0x36, 0x4C);
+    w.open.fg_stroke = Stroke::new(1.0, text);
+    ctx.set_visuals(v);
 }
 
 /// Slider with an editable number box. Unlike nih_plug_egui's ParamSlider, a typed value is

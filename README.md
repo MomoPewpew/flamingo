@@ -52,6 +52,12 @@ cp -r target/bundled/Flamingo.vst3 ~/.vst3/
 In Ardour: *Window → Plugin Manager*, rescan if needed, then add **Flamingo** as
 the last insert on a track (before the fader).
 
+**After updating the plugin,** Ardour won't load the new version until it has been rescanned
+(*Window → Plugin Manager → Re-scan*). Until then it reports Flamingo as missing. From a
+terminal: `/opt/Ardour-8.12.0/lib/ardour-vst3-scanner -f ~/.vst3/Flamingo.vst3` (adjust the path
+to your Ardour version). Don't overwrite the plugin while Ardour has it loaded. Delete the
+old bundle and copy the new one, or close Ardour first.
+
 ## Using it
 
 1. Press **Learn** and play the song (or a representative part).
@@ -61,28 +67,37 @@ the last insert on a track (before the fader).
    recording instantly. After reopening a project the learned gain is restored, but the
    recording isn't kept, so re-learn to apply new analysis settings.
 
-### Learn all (passes and automatic bus detection)
+### Learn all (passes)
 
 **Learn all** in any instance learns every instance in the session, in passes:
 
 1. Press **Learn all**, then play the song. Recording only happens while the transport plays.
 2. **Stop playback.** The pass ends: its instances apply their gains, and the next pass is armed.
-3. If the message says so, play the song again for the next pass (buses), and stop again.
+3. If the message says so, play the song again for the next pass, and stop again.
 
-Each instance's **Learn all pass** setting decides when it learns:
+Each instance's **Learn all pass** setting decides when it learns. Lower passes learn first,
+so a bus hears its sources at their new gains. Give every bus a higher pass than everything
+that feeds it. A typical orchestral session:
 
-| Setting | Meaning |
+| Pass | What |
 |---|---|
-| **Auto** (default) | Records in pass 1. At the end of pass 1, Flamingo checks whose input is a mix of other Flamingo instances' outputs. Those are **buses**: they discard pass 1 and learn in pass 2 (or 3 for a bus that feeds from other buses), on their sources' new gains. The detected result is shown under the setting. |
-| Pass 1 / 2 / 3 | Fixed pass, no detection. |
-| Off | Not part of Learn all / Reset all. |
+| 1 (default) | Tracks |
+| 2 | Group buses (violins, horns, ...) |
+| 3 | Section buses (strings, brass, ...) |
+| 4 | Master, or a premaster bus |
+
+Pass numbers go up to 12; empty passes are skipped. **Off** leaves an instance out of Learn
+all and Reset all.
+
+**Auto (detect once)** is an optional helper: the instance records in pass 1, and at the end
+of pass 1 Flamingo checks whether its input is a mix of other Flamingo instances' outputs.
+Then the setting is replaced by the detected pass number (1 for a track, higher for a bus),
+and the reason is shown underneath. Detection needs Flamingo on the tracks feeding the bus;
+if too much of a bus's input is unexplained, it comes out as pass 1, so check the result.
+When no instance is set to Auto, nothing is recorded or computed for detection.
 
 **Finish pass** ends a pass without stopping playback. **Cancel** discards the running pass.
 Each track's own Learn button still works independently, also only while playing.
-
-Bus detection needs Flamingo on the tracks feeding the bus. Sources without Flamingo make
-the bus's input harder to explain; if too much is unexplained, it's treated as a track. Set
-such a bus to **Pass 2** by hand.
 
 Limits of this first version: all instances must run in one process (Ardour, Reaper) and be
 the same format. Shared memory (milestone 3) lifts both limits.

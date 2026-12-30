@@ -208,8 +208,9 @@ is "just audible".
    Still to do: tilt-from-reference file picker.
    Early piece of milestone 3 done: **Learn all / Reset all** across instances (in-process
    backend in `group.rs`), now in **passes** with transport-following (record only while
-   playing; stopping playback ends a pass) and **automatic bus detection** at the end of
-   pass 1 (`flamingo-core/src/detect.rs`): non-negative least-squares fit of each instance's
+   playing; stopping playback ends a pass). Pass is a number per instance (1–12, default 1).
+   Optional one-shot **Auto** pass: bus detection at the end of
+   pass 1, which then writes the detected pass number into the setting (`flamingo-core/src/detect.rs`): non-negative least-squares fit of each instance's
    input band envelope (0.25 s blocks, keyed by transport position) against the others'
    outputs. Bus if R² ≥ 0.8 with ≥ 2 sources; pass = 1 + deepest nested bus (leaf-set
    subset rule). On Woodlands stems with synthetic buses: buses fit 0.97–0.99, tracks

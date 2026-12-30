@@ -1,4 +1,5 @@
 use atomic_float::AtomicF32;
+use std::sync::atomic::{AtomicU8, Ordering};
 use nih_plug::prelude::*;
 use nih_plug_egui::EguiState;
 use flamingo_core::Config;
@@ -58,24 +59,11 @@ impl BandSum {
     }
 }
 
-#[derive(Enum, Debug, PartialEq, Eq, Clone, Copy)]
-pub enum LearnPass {
-    #[id = "auto"]
-    #[name = "Auto (detect buses)"]
-    Auto,
-    #[id = "off"]
-    #[name = "Off (not in Learn all)"]
-    Off,
-    #[id = "p1"]
-    #[name = "Pass 1 (track)"]
-    P1,
-    #[id = "p2"]
-    #[name = "Pass 2 (bus)"]
-    P2,
-    #[id = "p3"]
-    #[name = "Pass 3 (bus of buses)"]
-    P3,
-}
+/// Learn all pass setting (stored in `PinkParams::learn_pass`): 0 = not in Learn all,
+/// 1..=MAX_PASS = that pass, AUTO_PASS = detect once, then store the detected pass.
+pub const OFF_PASS: u8 = 0;
+pub const MAX_PASS: u8 = 12;
+pub const AUTO_PASS: u8 = 255;
 
 #[derive(Params)]
 pub struct PinkParams {
@@ -93,10 +81,10 @@ pub struct PinkParams {
     #[id = "learn"]
     pub learn: BoolParam,
 
-    /// Which Learn all pass this instance learns in. Auto: pass 1, unless bus detection at
-    /// the end of pass 1 finds that this instance's input is a mix of other instances.
-    #[id = "pass"]
-    pub learn_pass: EnumParam<LearnPass>,
+    /// Which Learn all pass this instance learns in (see OFF_PASS / AUTO_PASS). Not a host
+    /// parameter: Auto detection rewrites it, which plugins may not do to host parameters.
+    #[persist = "learn-pass"]
+    pub learn_pass: Arc<AtomicU8>,
 
     #[id = "makeup"]
     pub makeup: FloatParam,
@@ -120,12 +108,12 @@ pub struct PinkParams {
 impl Default for PinkParams {
     fn default() -> Self {
         Self {
-            editor_state: EguiState::from_size(430, 520),
+            editor_state: EguiState::from_size(430, 600),
             learned_db: Arc::new(AtomicF32::new(0.0)),
             limit_hz: Arc::new(AtomicF32::new(0.0)),
 
             learn: BoolParam::new("Learn", false),
-            learn_pass: EnumParam::new("Learn all pass", LearnPass::Auto),
+            learn_pass: Arc::new(AtomicU8::new(1)),
             makeup: FloatParam::new("Makeup", 0.0, FloatRange::Linear { min: -24.0, max: 24.0 })
                 .with_smoother(SmoothingStyle::Linear(50.0))
                 .with_step_size(0.1)
@@ -144,6 +132,14 @@ impl Default for PinkParams {
 }
 
 impl PinkParams {
+    pub fn pass_setting(&self) -> u8 {
+        self.learn_pass.load(Ordering::SeqCst)
+    }
+
+    pub fn set_pass_setting(&self, v: u8) {
+        self.learn_pass.store(v, Ordering::SeqCst);
+    }
+
     /// Analysis settings from the current parameter values.
     pub fn config(&self) -> Config {
         Config {

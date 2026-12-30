@@ -3,10 +3,10 @@
 //! statistics, envelopes for bus detection) happens here.
 
 use crate::group;
-use crate::params::{LearnPass, PinkParams};
+use crate::params::{PinkParams, OFF_PASS};
 use flamingo_core::detect::{EnvelopeBuilder, BLOCK_SECONDS};
 use flamingo_core::{BandFrames, BandStream, Config, Leveller};
-use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -63,9 +63,7 @@ pub struct Shared {
     pub overflow: AtomicBool,
     /// Transport playing, as last seen by the audio thread.
     pub playing: AtomicBool,
-    /// Detected Learn all pass for Auto mode (0 = not detected yet → 1).
-    pub auto_pass: AtomicU8,
-    /// Human-readable detection result.
+    /// Result of the last Auto bus detection for this instance, for the editor.
     pub auto_info: Mutex<String>,
     pub env: Mutex<EnvSlot>,
 }
@@ -222,7 +220,7 @@ fn run(
 
         // 3. Resets (own button, or Reset all for instances taking part in Learn all).
         let gen = group::reset_generation();
-        let group_reset = gen != seen_reset_gen && params.learn_pass.value() != LearnPass::Off;
+        let group_reset = gen != seen_reset_gen && params.pass_setting() != OFF_PASS;
         seen_reset_gen = gen;
         if shared.reset_request.swap(false, Ordering::Relaxed) || group_reset {
             frames.clear();
@@ -238,18 +236,17 @@ fn run(
         let desired = if params.learn.value() {
             Some(Session::Own)
         } else {
-            group::session(&params, &shared).map(|(gen, pass)| Session::Group { gen, pass })
+            group::session(&params).map(|(gen, pass)| Session::Group { gen, pass })
         };
         if desired != current {
             if let Some(old) = current.take() {
                 let keep = match old {
                     Session::Own => true,
                     Session::Group { gen, pass } => {
-                        // Cancelled pass, or an Auto instance that turned out to be a bus
-                        // (it learns in a later pass, on its sources' new gains): discard.
-                        !group::is_discarded(gen)
-                            && !(params.learn_pass.value() == LearnPass::Auto
-                                && shared.auto_pass.load(Ordering::SeqCst).max(1) != pass)
+                        // Cancelled pass, or the instance's pass changed meanwhile (an Auto
+                        // instance detected as a bus learns later, on its sources' new
+                        // gains): discard.
+                        !group::is_discarded(gen) && group::pass_of(&params) == Some(pass)
                     }
                 };
                 if keep {
@@ -278,13 +275,12 @@ fn run(
                     Session::Own => String::new(),
                     Session::Group { pass, .. } => format!("Learn all, pass {pass}"),
                 };
-                if let Session::Group { gen, .. } = new {
+                if let Session::Group { gen, pass } = new {
+                    // Envelopes for bus detection: only in pass 1, and only if it will run.
+                    let builder = (pass == 1 && group::any_auto())
+                        .then(|| EnvelopeBuilder::new(an.n_bands(), BLOCK_SECONDS * sr as f64));
                     if let Ok(mut env) = shared.env.lock() {
-                        *env = EnvSlot {
-                            gen,
-                            builder: Some(EnvelopeBuilder::new(an.n_bands(), BLOCK_SECONDS * sr as f64)),
-                            out_power_gain: out_power_gain(&params),
-                        };
+                        *env = EnvSlot { gen, builder, out_power_gain: out_power_gain(&params) };
                     }
                 }
                 last_preview = Instant::now();

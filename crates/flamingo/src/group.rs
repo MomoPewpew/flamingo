@@ -6,20 +6,21 @@
 //! instances (two binaries). Milestone 3 replaces this module's internals with shared memory.
 //!
 //! How Learn all works:
-//! * Every instance has a pass: Off, 1, 2, 3 or Auto. Learn all arms the lowest pass.
+//! * Every instance has a pass: Off, a number, or Auto. Learn all arms the lowest pass.
 //! * Instances in the armed pass record while the transport plays. When playback stops
 //!   (or someone presses Finish pass), the pass ends: its instances compute their gains and
 //!   the next pass is armed. Play the song again for each pass.
-//! * Auto instances all record in pass 1. At the end of pass 1, bus detection
-//!   (flamingo_core::detect) checks whose input is a mix of other instances' outputs. Those
-//!   are buses: they discard the pass-1 recording and learn in pass 2 (or 3 for a bus of
-//!   buses), after their sources have their new gains.
+//! * Auto is a one-shot helper. Auto instances record in pass 1. At the end of pass 1, bus
+//!   detection (flamingo_core::detect) checks whose input is a mix of other instances'
+//!   outputs, and every Auto instance's setting is replaced by its detected pass. Buses
+//!   discard the pass-1 recording and learn in their pass, after their sources. Nothing is
+//!   recorded or computed for detection unless some instance is set to Auto.
 //!
 //! Instances never write each other's *parameters* (host-owned state); they share atomics.
 //! Every session (one instance learning in one pass) is identified by a generation number,
 //! so a pass ending is seen as an edge even if the instance immediately joins the next pass.
 
-use crate::params::{LearnPass, PinkParams};
+use crate::params::{PinkParams, AUTO_PASS, MAX_PASS, OFF_PASS};
 use crate::worker::Shared;
 use flamingo_core::detect::{self, Member as DetectMember};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicU8, Ordering::SeqCst};
@@ -68,17 +69,19 @@ pub fn message() -> String {
     MESSAGE.lock().map(|m| m.clone()).unwrap_or_default()
 }
 
-/// The pass an instance learns in. `during_pass_one`: Auto instances record in pass 1
-/// (for detection); afterwards they use their detected pass.
-fn pass_of(params: &PinkParams, shared: &Shared, during_pass_one: bool) -> Option<u8> {
-    match params.learn_pass.value() {
-        LearnPass::Off => None,
-        LearnPass::P1 => Some(1),
-        LearnPass::P2 => Some(2),
-        LearnPass::P3 => Some(3),
-        LearnPass::Auto if during_pass_one => Some(1),
-        LearnPass::Auto => Some(shared.auto_pass.load(SeqCst).max(1)),
+/// The pass an instance learns in. Auto counts as 1 (it records in pass 1 for detection,
+/// which then replaces the setting).
+pub fn pass_of(params: &PinkParams) -> Option<u8> {
+    match params.pass_setting() {
+        OFF_PASS => None,
+        AUTO_PASS => Some(1),
+        p => Some(p.min(MAX_PASS)),
     }
+}
+
+/// Some instance is set to Auto, so pass 1 records envelopes for bus detection.
+pub fn any_auto() -> bool {
+    members().iter().any(|m| m.params.pass_setting() == AUTO_PASS)
 }
 
 /// (armed pass, generation). Pass 0 = idle.
@@ -88,12 +91,12 @@ pub fn state() -> (u8, u64) {
 
 /// The group session this instance belongs to right now, as (generation, pass).
 /// Lock-free: safe on the audio thread.
-pub fn session(params: &PinkParams, shared: &Shared) -> Option<(u64, u8)> {
+pub fn session(params: &PinkParams) -> Option<(u64, u8)> {
     let (pass, gen) = state();
     if pass == 0 {
         return None;
     }
-    (pass_of(params, shared, pass == 1) == Some(pass)).then_some((gen, pass))
+    (pass_of(params) == Some(pass)).then_some((gen, pass))
 }
 
 pub fn is_discarded(gen: u64) -> bool {
@@ -114,7 +117,7 @@ pub fn reset_generation() -> u64 {
 
 /// Highest pass any instance is known to need (Auto counts as 1 until detected).
 pub fn planned_passes() -> u8 {
-    members().iter().filter_map(|m| pass_of(&m.params, &m.shared, false)).max().unwrap_or(0)
+    members().iter().filter_map(|m| pass_of(&m.params)).max().unwrap_or(0)
 }
 
 /// Arm the first pass.
@@ -123,7 +126,7 @@ pub fn start() {
     if PASS.load(SeqCst) != 0 {
         return;
     }
-    let first = members().iter().filter_map(|m| pass_of(&m.params, &m.shared, true)).min();
+    let first = members().iter().filter_map(|m| pass_of(&m.params)).min();
     match first {
         Some(p) => {
             PLAYED.store(false, SeqCst);
@@ -144,13 +147,13 @@ pub fn finish_pass(gen: u64) {
     }
     let ms = members();
     let mut detected = String::new();
-    if pass == 1 {
+    if pass == 1 && ms.iter().any(|m| m.params.pass_setting() == AUTO_PASS) {
         detected = run_detection(&ms, gen);
     }
-    let next = ms.iter().filter_map(|m| pass_of(&m.params, &m.shared, false)).filter(|&q| q > pass).min();
+    let next = ms.iter().filter_map(|m| pass_of(&m.params)).filter(|&q| q > pass).min();
     PLAYED.store(false, SeqCst);
-    // auto_pass was stored above; bump GEN before PASS so no one sees the new pass with
-    // the old generation.
+    // Detected passes were stored above; bump GEN before PASS so no one sees the new pass
+    // with the old generation.
     GEN.fetch_add(1, SeqCst);
     PASS.store(next.unwrap_or(0), SeqCst);
     set_message(match next {
@@ -180,7 +183,7 @@ pub fn reset_all() {
 }
 
 /// Bus detection over the instances that recorded in pass 1 (generation `gen`).
-/// Stores each Auto instance's detected pass; returns a short summary for the message.
+/// Replaces each Auto instance's setting with its detected pass; returns a short summary.
 fn run_detection(ms: &[Arc<Member>], gen: u64) -> String {
     let mut idx = Vec::new();
     let mut data = Vec::new();
@@ -196,22 +199,24 @@ fn run_detection(ms: &[Arc<Member>], gen: u64) -> String {
     let verdicts = detect::detect(&data);
     let mut buses = 0;
     for (m_i, m) in ms.iter().enumerate() {
-        if m.params.learn_pass.value() != LearnPass::Auto {
+        if m.params.pass_setting() != AUTO_PASS {
             continue;
         }
-        let (pass, info) = match idx.iter().position(|&i| i == m_i) {
+        let info = match idx.iter().position(|&i| i == m_i) {
             Some(d) => {
                 let v = &verdicts[d];
-                if v.pass > 1 {
+                let pass = v.pass.clamp(1, MAX_PASS);
+                m.params.set_pass_setting(pass);
+                if pass > 1 {
                     buses += 1;
-                    (v.pass, format!("bus → pass {} ({} sources, fit {:.2})", v.pass, v.children.len(), v.r2))
+                    format!("Auto: bus of {} sources (fit {:.2}) → pass {pass}", v.children.len(), v.r2)
                 } else {
-                    (1, "track (pass 1)".to_string())
+                    "Auto: not a bus → pass 1".to_string()
                 }
             }
-            None => (1, "no audio in pass 1 → treated as a track".to_string()),
+            // Nothing to judge by: stay on Auto (learns in pass 1) and try again next time.
+            None => "Auto: no audio in pass 1, nothing detected".to_string(),
         };
-        m.shared.auto_pass.store(pass, SeqCst);
         if let Ok(mut s) = m.shared.auto_info.lock() {
             *s = info;
         }
@@ -226,10 +231,10 @@ fn run_detection(ms: &[Arc<Member>], gen: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use nih_plug::prelude::*;
 
-    fn member(pass: LearnPass) -> Arc<Member> {
-        let params = Arc::new(PinkParams { learn_pass: EnumParam::new("Learn all pass", pass), ..PinkParams::default() });
+    fn member(pass: u8) -> Arc<Member> {
+        let params = Arc::new(PinkParams::default());
+        params.set_pass_setting(pass);
         let m = Arc::new(Member { params, shared: Arc::new(Shared::default()) });
         register(&m);
         m
@@ -238,28 +243,28 @@ mod tests {
     /// One test only: the group state is process-global.
     #[test]
     fn passes_and_cancel() {
-        let auto = member(LearnPass::Auto);
-        let off = member(LearnPass::Off);
-        let p2 = member(LearnPass::P2);
+        let auto = member(AUTO_PASS);
+        let off = member(OFF_PASS);
+        let p4 = member(4);
 
         start();
         let (pass, g1) = state();
         assert_eq!(pass, 1);
-        assert!(session(&auto.params, &auto.shared).is_some(), "Auto records in pass 1");
-        assert!(session(&off.params, &off.shared).is_none());
-        assert!(session(&p2.params, &p2.shared).is_none());
+        assert!(session(&auto.params).is_some(), "Auto records in pass 1");
+        assert!(session(&off.params).is_none());
+        assert!(session(&p4.params).is_none());
 
-        // No envelopes recorded: detection treats Auto as a track; next pass is 2.
+        // No envelopes recorded: Auto stays Auto; empty passes are skipped (next is 4).
         finish_pass(g1);
         let (pass, g2) = state();
-        assert_eq!(pass, 2);
+        assert_eq!(pass, 4);
         assert!(g2 > g1);
-        assert_eq!(auto.shared.auto_pass.load(SeqCst), 1);
-        assert!(session(&auto.params, &auto.shared).is_none());
-        assert!(session(&p2.params, &p2.shared).is_some());
+        assert_eq!(auto.params.pass_setting(), AUTO_PASS);
+        assert!(session(&auto.params).is_none());
+        assert!(session(&p4.params).is_some());
 
         finish_pass(g1); // stale generation: ignored
-        assert_eq!(state().0, 2);
+        assert_eq!(state().0, 4);
 
         cancel();
         assert_eq!(state().0, 0);
