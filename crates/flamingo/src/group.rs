@@ -6,7 +6,7 @@
 //! instances (two binaries). Milestone 3 replaces this module's internals with shared memory.
 //!
 //! How Learn all works:
-//! * Every instance has a pass: Off, a number, or Auto. Learn all arms the lowest pass.
+//! * Every instance has a pass: None, Auto, or a number. Learn all arms the lowest pass.
 //! * Instances in the armed pass record while the transport plays. When playback stops
 //!   (or someone presses Finish pass), the pass ends: its instances compute their gains and
 //!   the next pass is armed. Play the song again for each pass.
@@ -134,7 +134,7 @@ pub fn start() {
             PASS.store(p, SeqCst);
             set_message(format!("Pass {p}: play the song, stop playback when done."));
         }
-        None => set_message("No instance takes part in Learn all (all set to Off).".into()),
+        None => set_message("No instance takes part in Learn all (all set to None).".into()),
     }
 }
 

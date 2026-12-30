@@ -165,7 +165,7 @@ pub fn create(params: Arc<PinkParams>, shared: Arc<Shared>) -> Option<Box<dyn Ed
 /// user changed it.
 fn pass_combo(ui: &mut egui::Ui, params: &PinkParams) -> bool {
     let name = |v: u8| match v {
-        OFF_PASS => "Off (not in Learn all)".to_string(),
+        OFF_PASS => "None (not in Learn all)".to_string(),
         AUTO_PASS => "Auto (detect once)".to_string(),
         p => format!("Pass {p}"),
     };
@@ -175,7 +175,7 @@ fn pass_combo(ui: &mut egui::Ui, params: &PinkParams) -> bool {
         .selected_text(name(current))
         .width(170.0)
         .show_ui(ui, |ui| {
-            for v in (1..=MAX_PASS).chain([AUTO_PASS, OFF_PASS]) {
+            for v in [OFF_PASS, AUTO_PASS].into_iter().chain(1..=MAX_PASS) {
                 if ui.selectable_label(v == current, name(v)).clicked() && v != current {
                     params.set_pass_setting(v);
                     changed = true;

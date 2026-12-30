@@ -105,7 +105,7 @@ that feeds it. A typical orchestral session:
 | 3 | Section buses (strings, brass, ...) |
 | 4 | Master, or a premaster bus |
 
-Pass numbers go up to 12; empty passes are skipped. **Off** leaves an instance out of Learn
+Pass numbers go up to 10; empty passes are skipped. **None** leaves an instance out of Learn
 all and Reset all.
 
 **Auto (detect once)** is an optional helper: the instance records in pass 1, and at the end

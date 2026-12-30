@@ -62,7 +62,7 @@ impl BandSum {
 /// Learn all pass setting (stored in `PinkParams::learn_pass`): 0 = not in Learn all,
 /// 1..=MAX_PASS = that pass, AUTO_PASS = detect once, then store the detected pass.
 pub const OFF_PASS: u8 = 0;
-pub const MAX_PASS: u8 = 12;
+pub const MAX_PASS: u8 = 10;
 pub const AUTO_PASS: u8 = 255;
 
 #[derive(Params)]
