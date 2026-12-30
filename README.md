@@ -16,20 +16,39 @@ percentile, band sum). The hub and communication between instances come next.
 | `prototype/` | Python reference implementation and experiments ([README](prototype/README.md)) |
 | `tools/compare_with_prototype.py` | Checks that Rust and Python learn the same gains |
 
-## Install a prebuilt release (Linux x86_64)
+## Install a prebuilt release
 
-Download `Flamingo-<version>-linux-x86_64.tar.gz` from
-[Releases](https://github.com/MomoPewpew/flamingo/releases) and unpack the bundles into
-your plugin folders:
+Download the zip for your system from
+[Releases](https://github.com/MomoPewpew/flamingo/releases) and copy the bundles into your
+plugin folders. Each zip has `Flamingo.vst3` and `Flamingo.clap`; you only need the format
+your DAW uses (Ardour 8: VST3).
+
+| System | VST3 folder | CLAP folder |
+|---|---|---|
+| Linux (`Flamingo-linux.zip`) | `~/.vst3/` | `~/.clap/` |
+| Windows (`Flamingo-windows.zip`) | `C:\Program Files\Common Files\VST3\` | `C:\Program Files\Common Files\CLAP\` |
+| macOS (`Flamingo-macos.zip`, Intel + Apple Silicon) | `~/Library/Audio/Plug-Ins/VST3/` | `~/Library/Audio/Plug-Ins/CLAP/` |
+
+On Linux, for example:
 
 ```bash
-tar xzf Flamingo-*-linux-x86_64.tar.gz
+unzip Flamingo-linux.zip
 cp -r Flamingo.clap ~/.clap/
 cp -r Flamingo.vst3 ~/.vst3/
 ```
 
-The prebuilt binaries are built on Ubuntu 24.04 and need glibc 2.39 or newer. On older
-distributions, build from source.
+The Linux build needs glibc 2.35 or newer (Ubuntu 22.04 and later); on older distributions,
+build from source. The macOS build isn't signed by a registered Apple developer, so macOS
+blocks it at first. Remove the download quarantine once:
+
+```bash
+xattr -dr com.apple.quarantine ~/Library/Audio/Plug-Ins/VST3/Flamingo.vst3 ~/Library/Audio/Plug-Ins/CLAP/Flamingo.clap
+```
+
+Windows and macOS builds come from CI and haven't been tested in a DAW yet.
+
+Releases are built by GitHub Actions (`.github/workflows/build.yml`) when a `v*` tag is
+pushed.
 
 ## Build from source (Linux)
 

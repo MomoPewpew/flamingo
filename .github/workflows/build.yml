@@ -1,0 +1,79 @@
+# Builds and tests the plugin on Linux, Windows and macOS; uploads the VST3/CLAP bundles as artifacts.
+# Pushing a tag like v0.2.0 also publishes them as a GitHub (pre-)release.
+name: build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write # for releases on tags
+
+jobs:
+  plugin:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: linux, os: ubuntu-22.04, bundle: bundle }
+          - { name: windows, os: windows-latest, bundle: bundle }
+          - { name: macos, os: macos-latest, bundle: bundle-universal } # arm64 + x86_64 in one bundle
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libgl-dev libjack-dev libx11-xcb-dev libxcb1-dev \
+            libxcb-dri2-0-dev libxcb-icccm4-dev libxcursor-dev libxkbcommon-dev libxcb-shape0-dev libxcb-xfixes0-dev
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'x86_64-apple-darwin,aarch64-apple-darwin' || '' }}
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test
+        run: cargo test --release --workspace --locked
+
+      - name: Bundle
+        run: cargo xtask ${{ matrix.bundle }} flamingo --release
+
+      - name: Package
+        run: |
+          mkdir -p dist
+          cd target/bundled
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            7z a -r "../../dist/Flamingo-${{ matrix.name }}.zip" Flamingo.vst3 Flamingo.clap
+          else
+            zip -r -y "../../dist/Flamingo-${{ matrix.name }}.zip" Flamingo.vst3 Flamingo.clap
+          fi
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: Flamingo-${{ matrix.name }}
+          path: dist/*.zip
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [plugin]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v3
+        with:
+          files: dist/*.zip
+          generate_release_notes: true
+          prerelease: ${{ startsWith(github.ref_name, 'v0.') }}
